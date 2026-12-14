@@ -1,0 +1,148 @@
+{
+  "entities": {
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "User preferences, alert configuration, favorite fruits, and timer settings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "language": { "type": "string", "enum": ["es", "en"] },
+        "notificationsEnabled": { "type": "boolean" },
+        "alarmSoundEnabled": { "type": "boolean" },
+        "notifyAllUpdates": { "type": "boolean" },
+        "alertEmail": { "type": "string" },
+        "normalIntervalHours": { "type": "integer" },
+        "mirageIntervalHours": { "type": "integer" },
+        "eventLabel": { "type": "string" },
+        "eventTargetEpochMs": { "type": "integer" },
+        "stockApiUrl": { "type": "string" },
+        "allFruitsApiUrl": { "type": "string" },
+        "tradingValuesUrl": { "type": "string" },
+        "favoriteFruits": { "type": "array" },
+        "alertFruits": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "userId",
+        "language",
+        "notificationsEnabled",
+        "alarmSoundEnabled",
+        "notifyAllUpdates",
+        "alertEmail",
+        "normalIntervalHours",
+        "mirageIntervalHours",
+        "eventLabel",
+        "eventTargetEpochMs",
+        "stockApiUrl",
+        "allFruitsApiUrl",
+        "tradingValuesUrl",
+        "favoriteFruits",
+        "alertFruits",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StockHistoryEntry": {
+      "title": "StockHistoryEntry",
+      "description": "Snapshot of observed Blox Fruits dealer stocks.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sourceStatus": { "type": "string" },
+        "normalFruits": { "type": "array" },
+        "mirageFruits": { "type": "array" },
+        "apiUpdatedAt": { "type": "string" },
+        "recordedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "sourceStatus", "normalFruits", "mirageFruits", "apiUpdatedAt", "recordedAt", "createdAt"]
+    },
+    "CustomTradeValue": {
+      "title": "CustomTradeValue",
+      "description": "User-configured trading value for a fruit.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fruitName": { "type": "string" },
+        "tradeValue": { "type": "integer" },
+        "demand": { "type": "string" },
+        "trend": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "fruitName", "tradeValue", "demand", "trend", "createdAt", "updatedAt"]
+    },
+    "TradePost": {
+      "title": "TradePost",
+      "description": "Public Blox Fruits trade offer posted for all signed-in users.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "offeredFruits": { "type": "array" },
+        "wantedFruits": { "type": "array" },
+        "note": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["authorUid", "authorName", "offeredFruits", "wantedFruits", "note", "status", "createdAt", "updatedAt"]
+    },
+    "TradeChat": {
+      "title": "TradeChat",
+      "description": "Private 1-on-1 chat room between two traders.",
+      "type": "object",
+      "properties": {
+        "participantUids": { "type": "array" },
+        "participantNames": { "type": "object" },
+        "lastMessage": { "type": "string" },
+        "lastSenderUid": { "type": "string" },
+        "tradeSummary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["participantUids", "participantNames", "lastMessage", "lastSenderUid", "tradeSummary", "createdAt", "updatedAt"]
+    },
+    "TradeMessage": {
+      "title": "TradeMessage",
+      "description": "Private chat message inside a 1-on-1 trade conversation.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Must be FieldValue.serverTimestamp()" }
+      },
+      "required": ["chatId", "senderUid", "senderName", "participantUids", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Per-user settings, favorites, and fruit alerts."
+    },
+    "/users/{userId}/stock_history/{historyId}": {
+      "schema": { "$ref": "#/entities/StockHistoryEntry" },
+      "description": "Per-user observed stock history entries."
+    },
+    "/users/{userId}/custom_values/{fruitKey}": {
+      "schema": { "$ref": "#/entities/CustomTradeValue" },
+      "description": "Per-user configured fruit trading values."
+    },
+    "/trade_posts/{postId}": {
+      "schema": { "$ref": "#/entities/TradePost" },
+      "description": "Global public trade offers visible to all signed-in users."
+    },
+    "/trade_chats/{chatId}": {
+      "schema": { "$ref": "#/entities/TradeChat" },
+      "description": "Private 1-on-1 chat rooms restricted to the two participants."
+    },
+    "/trade_chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/TradeMessage" },
+      "description": "Private chat messages restricted to the two room participants."
+    }
+  }
+}

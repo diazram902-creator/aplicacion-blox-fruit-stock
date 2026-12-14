@@ -1,0 +1,304 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidPreferences(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.language in ['es', 'en'] &&
+             data.notificationsEnabled is bool &&
+             data.alarmSoundEnabled is bool &&
+             data.notifyAllUpdates is bool &&
+             data.alertEmail is string && data.alertEmail.size() <= 120 &&
+             data.normalIntervalHours is int && data.normalIntervalHours >= 1 && data.normalIntervalHours <= 24 &&
+             data.mirageIntervalHours is int && data.mirageIntervalHours >= 1 && data.mirageIntervalHours <= 24 &&
+             data.eventLabel is string && data.eventLabel.size() <= 60 &&
+             data.eventTargetEpochMs is int && data.eventTargetEpochMs >= 0 &&
+             data.stockApiUrl is string && data.stockApiUrl.size() <= 500 &&
+             data.allFruitsApiUrl is string && data.allFruitsApiUrl.size() <= 500 &&
+             data.tradingValuesUrl is string && data.tradingValuesUrl.size() <= 500 &&
+             data.favoriteFruits is list && data.favoriteFruits.size() <= 100 &&
+             (data.favoriteFruits.size() == 0 || data.favoriteFruits[0] is string) &&
+             data.alertFruits is list && data.alertFruits.size() <= 100 &&
+             (data.alertFruits.size() == 0 || data.alertFruits[0] is string) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidStockHistory(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.sourceStatus is string && data.sourceStatus.size() >= 1 && data.sourceStatus.size() <= 20 &&
+             data.normalFruits is list && data.normalFruits.size() <= 50 &&
+             (data.normalFruits.size() == 0 || data.normalFruits[0] is string) &&
+             data.mirageFruits is list && data.mirageFruits.size() <= 50 &&
+             (data.mirageFruits.size() == 0 || data.mirageFruits[0] is string) &&
+             data.apiUpdatedAt is string && data.apiUpdatedAt.size() <= 100 &&
+             data.recordedAt is timestamp && data.recordedAt <= request.time &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidCustomTradeValue(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.fruitName is string && data.fruitName.size() >= 1 && data.fruitName.size() <= 60 &&
+             data.tradeValue is int && data.tradeValue >= 0 &&
+             data.demand is string && data.demand.size() >= 1 && data.demand.size() <= 30 &&
+             data.trend is string && data.trend.size() >= 1 && data.trend.size() <= 30 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTradePost(data) {
+      return data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 50 &&
+             data.offeredFruits is list && data.offeredFruits.size() >= 1 && data.offeredFruits.size() <= 4 &&
+             data.offeredFruits[0] is string &&
+             data.wantedFruits is list && data.wantedFruits.size() >= 1 && data.wantedFruits.size() <= 4 &&
+             data.wantedFruits[0] is string &&
+             data.note is string && data.note.size() <= 240 &&
+             data.status in ['open', 'closed'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTradeChat(data) {
+      return data.participantUids is list && data.participantUids.size() == 2 &&
+             data.participantUids[0] is string && data.participantUids[0].size() >= 1 && data.participantUids[0].size() <= 128 &&
+             data.participantUids[1] is string && data.participantUids[1].size() >= 1 && data.participantUids[1].size() <= 128 &&
+             data.participantUids[0] != data.participantUids[1] &&
+             data.participantNames is map && data.participantNames.size() <= 2 &&
+             data.lastMessage is string && data.lastMessage.size() <= 300 &&
+             data.lastSenderUid is string && data.lastSenderUid.size() >= 1 && data.lastSenderUid.size() <= 128 &&
+             data.tradeSummary is string && data.tradeSummary.size() <= 180 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTradeMessage(data, chatId) {
+      return data.chatId is string && data.chatId == chatId && isValidId(data.chatId) &&
+             data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 50 &&
+             data.participantUids is list && data.participantUids.size() == 2 &&
+             data.participantUids[0] is string && data.participantUids[1] is string &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /users/{userId}/preferences/{prefId} {
+      allow get: if isOwner(userId) && isValidId(prefId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(prefId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'language', 'notificationsEnabled', 'alarmSoundEnabled',
+                         'notifyAllUpdates', 'alertEmail', 'normalIntervalHours',
+                         'mirageIntervalHours', 'eventLabel', 'eventTargetEpochMs',
+                         'stockApiUrl', 'allFruitsApiUrl', 'tradingValuesUrl',
+                         'favoriteFruits', 'alertFruits', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'language', 'notificationsEnabled', 'alarmSoundEnabled',
+                         'notifyAllUpdates', 'alertEmail', 'normalIntervalHours',
+                         'mirageIntervalHours', 'eventLabel', 'eventTargetEpochMs',
+                         'stockApiUrl', 'allFruitsApiUrl', 'tradingValuesUrl',
+                         'favoriteFruits', 'alertFruits', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidPreferences(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(prefId) &&
+                       isValidPreferences(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'language', 'notificationsEnabled', 'alarmSoundEnabled',
+                         'notifyAllUpdates', 'alertEmail', 'normalIntervalHours',
+                         'mirageIntervalHours', 'eventLabel', 'eventTargetEpochMs',
+                         'stockApiUrl', 'allFruitsApiUrl', 'tradingValuesUrl',
+                         'favoriteFruits', 'alertFruits', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(prefId);
+    }
+
+    match /users/{userId}/stock_history/{historyId} {
+      allow get: if isOwner(userId) && isValidId(historyId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(historyId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'sourceStatus', 'normalFruits', 'mirageFruits',
+                         'apiUpdatedAt', 'recordedAt', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'sourceStatus', 'normalFruits', 'mirageFruits',
+                         'apiUpdatedAt', 'recordedAt', 'createdAt'
+                       ]) &&
+                       isValidStockHistory(incoming());
+
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(historyId);
+    }
+
+    match /users/{userId}/custom_values/{fruitKey} {
+      allow get: if isOwner(userId) && isValidId(fruitKey);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(fruitKey) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'fruitName', 'tradeValue', 'demand', 'trend',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'fruitName', 'tradeValue', 'demand', 'trend',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidCustomTradeValue(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(fruitKey) &&
+                       isValidCustomTradeValue(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'fruitName', 'tradeValue', 'demand', 'trend', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(fruitKey);
+    }
+
+    match /trade_posts/{postId} {
+      allow get: if isSignedIn() && isValidId(postId);
+      allow list: if isSignedIn() &&
+                     (existing().status == 'open' || existing().authorUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(postId) &&
+                       incoming().authorUid == request.auth.uid &&
+                       incoming().status == 'open' &&
+                       incoming().keys().hasAll([
+                         'authorUid', 'authorName', 'offeredFruits', 'wantedFruits',
+                         'note', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'authorUid', 'authorName', 'offeredFruits', 'wantedFruits',
+                         'note', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTradePost(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(postId) &&
+                       isValidTradePost(incoming()) &&
+                       existing().authorUid == request.auth.uid &&
+                       existing().status == 'open' &&
+                       incoming().authorUid == existing().authorUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'offeredFruits', 'wantedFruits', 'note', 'status', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(postId) &&
+                       existing().authorUid == request.auth.uid;
+    }
+
+    match /trade_chats/{chatId} {
+      allow get: if isSignedIn() &&
+                    isValidId(chatId) &&
+                    request.auth.uid in existing().participantUids;
+
+      allow list: if isSignedIn() &&
+                     request.auth.uid in existing().participantUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       incoming().keys().hasAll([
+                         'participantUids', 'participantNames', 'lastMessage',
+                         'lastSenderUid', 'tradeSummary', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'participantUids', 'participantNames', 'lastMessage',
+                         'lastSenderUid', 'tradeSummary', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTradeChat(incoming()) &&
+                       request.auth.uid in incoming().participantUids &&
+                       incoming().lastSenderUid == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       isValidTradeChat(incoming()) &&
+                       request.auth.uid in existing().participantUids &&
+                       incoming().participantUids == existing().participantUids &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().lastSenderUid == request.auth.uid &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'participantNames', 'lastMessage', 'lastSenderUid', 'tradeSummary', 'updatedAt'
+                       ]);
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() &&
+                      isValidId(chatId) &&
+                      isValidId(messageId) &&
+                      request.auth.uid in existing().participantUids;
+
+        allow list: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       request.auth.uid in existing().participantUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(chatId) &&
+                         isValidId(messageId) &&
+                         incoming().keys().hasAll([
+                           'chatId', 'senderUid', 'senderName', 'participantUids',
+                           'text', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'chatId', 'senderUid', 'senderName', 'participantUids',
+                           'text', 'createdAt'
+                         ]) &&
+                         isValidTradeMessage(incoming(), chatId) &&
+                         incoming().senderUid == request.auth.uid &&
+                         request.auth.uid in incoming().participantUids &&
+                         existsAfter(/databases/$(database)/documents/trade_chats/$(chatId)) &&
+                         incoming().participantUids == getAfter(/databases/$(database)/documents/trade_chats/$(chatId)).data.participantUids;
+
+        allow update: if false;
+        allow delete: if isSignedIn() &&
+                         isValidId(chatId) &&
+                         isValidId(messageId) &&
+                         existing().senderUid == request.auth.uid;
+      }
+    }
+  }
+}
