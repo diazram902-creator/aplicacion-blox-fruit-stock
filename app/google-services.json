@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "314392438064",
+    "project_id": "blox-fruit-stock-1c538",
+    "storage_bucket": "blox-fruit-stock-1c538.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:314392438064:android:afe8ae207392718122d4f5",
+        "android_client_info": {
+          "package_name": "com.aistudio.bloxfruitsstock.kmpqrz"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAcwRCp6WQX5Z03_NMoAOmZN0C1MO5PAXA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
