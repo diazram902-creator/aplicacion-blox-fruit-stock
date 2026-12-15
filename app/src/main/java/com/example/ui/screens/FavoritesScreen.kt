@@ -61,9 +61,7 @@ fun FavoritesScreen(
     val alertSet = prefs.alertFruits.map { it.lowercase() }.toSet()
 
     val favoriteFruits = allFruits.filter { it.name.lowercase() in favoriteSet }
-    val alertOnlyFruits = allFruits.filter {
-        it.name.lowercase() in alertSet && it.name.lowercase() !in favoriteSet
-    }
+    val alertedFruits = allFruits.filter { it.name.lowercase() in alertSet }
 
     LazyColumn(
         modifier = Modifier
@@ -182,7 +180,7 @@ fun FavoritesScreen(
             }
         }
 
-        if (alertOnlyFruits.isEmpty() && prefs.alertFruits.isEmpty()) {
+        if (alertedFruits.isEmpty()) {
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -191,9 +189,17 @@ fun FavoritesScreen(
                 ) {
                     Text(
                         text = if (strings.isSpanish) {
-                            "Toca la campana en cualquier fruta para activar la alarma cuando aparezca en stock."
+                            if (prefs.alertFruits.isEmpty()) {
+                                "Toca la campana en cualquier fruta para activar la alarma con vibración cuando aparezca en stock."
+                            } else {
+                                "Alertas configuradas: ${prefs.alertFruits.joinToString(", ")}"
+                            }
                         } else {
-                            "Tap the bell icon on any fruit to trigger an alarm when it appears in stock."
+                            if (prefs.alertFruits.isEmpty()) {
+                                "Tap the bell icon on any fruit to trigger an alarm & vibration when it appears in stock."
+                            } else {
+                                "Configured alerts: ${prefs.alertFruits.joinToString(", ")}"
+                            }
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary,
@@ -202,10 +208,10 @@ fun FavoritesScreen(
                 }
             }
         } else {
-            items(alertOnlyFruits, key = { "alert_${it.id}" }) { fruit ->
+            items(alertedFruits, key = { "alert_${it.id}" }) { fruit ->
                 FruitCard(
                     fruit = fruit,
-                    isFavorite = false,
+                    isFavorite = fruit.name.lowercase() in favoriteSet,
                     isAlertActive = true,
                     strings = strings,
                     onToggleFavorite = { onToggleFavorite(fruit.name) },

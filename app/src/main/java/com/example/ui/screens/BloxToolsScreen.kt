@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,9 +22,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Redeem
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Button
@@ -35,6 +40,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -46,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -56,12 +63,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.data.local.LocalToolsConfig
 import com.example.data.local.LocalToolsStore
 import com.example.i18n.AppStrings
@@ -105,6 +114,33 @@ private val BLOX_CHECKLIST_ITEMS = listOf(
     SeaChecklistItem("s3_godhuman", 3, "Estilos Godhuman / Sanguine Art", "Godhuman / Sanguine Art Styles", "Maestría 400 en estilos previos + materiales", "400 Mastery on prerequisite styles + mats")
 )
 
+private data class BloxCodeEntry(
+    val code: String,
+    val rewardEs: String,
+    val rewardEn: String,
+    val categoryColor: Color
+)
+
+private val BLOX_CODES_CATALOG = listOf(
+    BloxCodeEntry("KITT_RESET", "Reinicio de Stats", "Stat Reset", MysticViolet),
+    BloxCodeEntry("SUB2GAMERROBOT_RESET1", "Reinicio de Stats", "Stat Reset", MysticViolet),
+    BloxCodeEntry("SUB2UNCLEKIZARU", "Reinicio de Stats", "Stat Reset", MysticViolet),
+    BloxCodeEntry("SUB2GAMERROBOT_EXP1", "2x EXP (20 min)", "2x EXP (20 min)", TreasureGold),
+    BloxCodeEntry("SUB2CAPTAINMAUI", "2x EXP (20 min)", "2x EXP (20 min)", TreasureGold),
+    BloxCodeEntry("SUB2FER999", "2x EXP (20 min)", "2x EXP (20 min)", TreasureGold),
+    BloxCodeEntry("MAGICBUS", "2x EXP (20 min)", "2x EXP (20 min)", TreasureGold),
+    BloxCodeEntry("JCWK", "2x EXP (20 min)", "2x EXP (20 min)", TreasureGold),
+    BloxCodeEntry("STARCODEHEO", "2x EXP (20 min)", "2x EXP (20 min)", TreasureGold),
+    BloxCodeEntry("BLUXXY", "2x EXP (20 min)", "2x EXP (20 min)", TreasureGold),
+    BloxCodeEntry("SUB2NOOBMASTER123", "2x EXP (15 min)", "2x EXP (15 min)", TreasureGold),
+    BloxCodeEntry("SUB2DAIGROCK", "2x EXP (15 min)", "2x EXP (15 min)", TreasureGold),
+    BloxCodeEntry("AXIORE", "2x EXP (20 min)", "2x EXP (20 min)", TreasureGold),
+    BloxCodeEntry("TANTAI_GAMING", "2x EXP (15 min)", "2x EXP (15 min)", TreasureGold),
+    BloxCodeEntry("STRAWHATMAINE", "2x EXP (15 min)", "2x EXP (15 min)", TreasureGold),
+    BloxCodeEntry("FUDD10_V2", "$2 Beli", "$2 Beli", OceanCyan),
+    BloxCodeEntry("BIGNWS", "Título in-game", "In-game Title", StockEmerald)
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BloxToolsScreen(
@@ -114,7 +150,8 @@ fun BloxToolsScreen(
     onUpdateGachaLevel: (Int) -> Unit,
     onStartTimer: (timerKey: String, minutes: Long, customLabel: String) -> Unit,
     onClearTimer: (timerKey: String) -> Unit,
-    onToggleChecklist: (String) -> Unit
+    onToggleChecklist: (String) -> Unit,
+    onCopyCode: (String) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
 
@@ -139,7 +176,7 @@ fun BloxToolsScreen(
                 onClick = { selectedTab = 0 },
                 text = {
                     Text(
-                        text = if (strings.isSpanish) "Raids / Timers" else "Raids / Timers",
+                        text = if (strings.isSpanish) "Timers" else "Timers",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -151,7 +188,7 @@ fun BloxToolsScreen(
                 onClick = { selectedTab = 1 },
                 text = {
                     Text(
-                        text = if (strings.isSpanish) "Gacha Zioles" else "Gacha Calc",
+                        text = "Gacha",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -163,12 +200,24 @@ fun BloxToolsScreen(
                 onClick = { selectedTab = 2 },
                 text = {
                     Text(
-                        text = if (strings.isSpanish) "Progreso Sea" else "Sea Checklist",
+                        text = "Sea 1-3",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 },
                 modifier = Modifier.testTag("tools_tab_checklist")
+            )
+            Tab(
+                selected = selectedTab == 3,
+                onClick = { selectedTab = 3 },
+                text = {
+                    Text(
+                        text = if (strings.isSpanish) "Códigos+" else "Codes+",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                modifier = Modifier.testTag("tools_tab_codes_builds")
             )
         }
 
@@ -187,10 +236,15 @@ fun BloxToolsScreen(
                 onUpdateLevel = onUpdateGachaLevel,
                 onStartGachaTimer = { onStartTimer(LocalToolsStore.TIMER_GACHA, 120L, "") }
             )
-            else -> ProgressionChecklistTab(
+            2 -> ProgressionChecklistTab(
                 completedIds = toolsConfig.completedChecklistIds,
                 strings = strings,
                 onToggleItem = onToggleChecklist
+            )
+            else -> CodesAndBuildsTab(
+                initialLevel = toolsConfig.gachaLevel,
+                strings = strings,
+                onCopyCode = onCopyCode
             )
         }
     }
@@ -710,3 +764,264 @@ private fun ProgressionChecklistTab(
         }
     }
 }
+
+private enum class StatBuildPreset(val id: String) {
+    FRUIT("fruit"),
+    SWORD("sword"),
+    HYBRID("hybrid"),
+    GUN("gun")
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CodesAndBuildsTab(
+    initialLevel: Int,
+    strings: AppStrings,
+    onCopyCode: (String) -> Unit
+) {
+    val context = LocalContext.current
+    var buildLevel by remember(initialLevel) { mutableIntStateOf(initialLevel.coerceIn(1, 2600)) }
+    var preset by remember { mutableStateOf(StatBuildPreset.FRUIT) }
+
+    val totalPoints = buildLevel * 3
+    val statCap = 2600
+    val allocation = remember(totalPoints, preset) {
+        when (preset) {
+            StatBuildPreset.FRUIT -> {
+                val melee = (totalPoints / 3).coerceAtMost(statCap)
+                val defense = (totalPoints / 3).coerceAtMost(statCap)
+                val fruit = (totalPoints - melee - defense).coerceAtMost(statCap)
+                listOf(
+                    Triple("Melee", melee, TreasureGold),
+                    Triple("Defense", defense, StockEmerald),
+                    Triple("Blox Fruit", fruit, MysticViolet),
+                    Triple("Sword / Gun", 0, TextMuted)
+                )
+            }
+            StatBuildPreset.SWORD -> {
+                val melee = (totalPoints / 3).coerceAtMost(statCap)
+                val defense = (totalPoints / 3).coerceAtMost(statCap)
+                val sword = (totalPoints - melee - defense).coerceAtMost(statCap)
+                listOf(
+                    Triple("Melee", melee, TreasureGold),
+                    Triple("Defense", defense, StockEmerald),
+                    Triple("Sword", sword, OceanCyan),
+                    Triple("Blox Fruit", 0, TextMuted)
+                )
+            }
+            StatBuildPreset.GUN -> {
+                val melee = (totalPoints / 3).coerceAtMost(statCap)
+                val defense = (totalPoints / 3).coerceAtMost(statCap)
+                val gun = (totalPoints - melee - defense).coerceAtMost(statCap)
+                listOf(
+                    Triple("Melee", melee, TreasureGold),
+                    Triple("Defense", defense, StockEmerald),
+                    Triple("Gun", gun, OceanCyan),
+                    Triple("Blox Fruit", 0, TextMuted)
+                )
+            }
+            StatBuildPreset.HYBRID -> {
+                val perMain = (totalPoints / 4).coerceAtMost(statCap)
+                val remainder = (totalPoints - perMain * 4).coerceAtLeast(0)
+                listOf(
+                    Triple("Melee", (perMain + remainder.coerceAtMost(1)).coerceAtMost(statCap), TreasureGold),
+                    Triple("Defense", perMain, StockEmerald),
+                    Triple("Sword", perMain, OceanCyan),
+                    Triple("Blox Fruit", perMain, MysticViolet)
+                )
+            }
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Build & Stat Points Calculator
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AbyssalCardElevated),
+                border = BorderStroke(1.dp, OceanCyan.copy(alpha = 0.5f)),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.Bolt, contentDescription = null, tint = OceanCyan)
+                        Text(
+                            text = if (strings.isSpanish) "Calculadora de Stats / Build" else "Stat & Build Calculator",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (strings.isSpanish) "Nivel $buildLevel" else "Level $buildLevel",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TreasureGold,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (strings.isSpanish) "$totalPoints pts totales" else "$totalPoints total pts",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = OceanCyan
+                        )
+                    }
+
+                    Slider(
+                        value = buildLevel.toFloat(),
+                        onValueChange = { buildLevel = it.roundToInt().coerceIn(1, 2600) },
+                        valueRange = 1f..2600f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = OceanCyan,
+                            activeTrackColor = OceanCyan
+                        )
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        StatBuildPreset.entries.forEach { option ->
+                            val label = when (option) {
+                                StatBuildPreset.FRUIT -> if (strings.isSpanish) "Fruta Main" else "Fruit Main"
+                                StatBuildPreset.SWORD -> if (strings.isSpanish) "Espada Main" else "Sword Main"
+                                StatBuildPreset.HYBRID -> if (strings.isSpanish) "Híbrido PvP" else "Hybrid PvP"
+                                StatBuildPreset.GUN -> if (strings.isSpanish) "Pistola Main" else "Gun Main"
+                            }
+                            FilterChip(
+                                selected = preset == option,
+                                onClick = { preset = option },
+                                label = { Text(label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = TreasureGold,
+                                    selectedLabelColor = ObsidianBg,
+                                    containerColor = AbyssalCard
+                                )
+                            )
+                        }
+                    }
+
+                    allocation.forEach { (statName, pts, color) ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(text = statName, style = MaterialTheme.typography.labelMedium, color = Color.White)
+                                Text(text = "$pts / $statCap", style = MaterialTheme.typography.labelMedium, color = color, fontWeight = FontWeight.Bold)
+                            }
+                            LinearProgressIndicator(
+                                progress = { (pts.toFloat() / statCap.toFloat()).coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = color,
+                                trackColor = AbyssalBorder
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Codes Hub Header
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AbyssalCard),
+                border = BorderStroke(1.dp, TreasureGold.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Default.Redeem, contentDescription = null, tint = TreasureGold)
+                    Column {
+                        Text(
+                            text = if (strings.isSpanish) "Códigos de Blox Fruits (1 toque para copiar)" else "Blox Fruits Codes (1-Tap Copy)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White
+                        )
+                        Text(
+                            text = if (strings.isSpanish) "Cópialos y pégalos en el icono de regalo dentro del juego." else "Copy and redeem inside the in-game gift icon.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+
+        items(BLOX_CODES_CATALOG, key = { it.code }) { entry ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AbyssalCardElevated),
+                border = BorderStroke(1.dp, entry.categoryColor.copy(alpha = 0.45f)),
+                shape = MaterialTheme.shapes.medium
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = entry.code,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Surface(
+                            color = entry.categoryColor.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = if (strings.isSpanish) entry.rewardEs else entry.rewardEn,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = entry.categoryColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = {
+                            val clipboard = ContextCompat.getSystemService(context, ClipboardManager::class.java)
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("Blox Fruits Code", entry.code))
+                            onCopyCode(entry.code)
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("copy_code_${entry.code}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ContentCopy,
+                            contentDescription = if (strings.isSpanish) "Copiar código" else "Copy code",
+                            tint = TreasureGold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

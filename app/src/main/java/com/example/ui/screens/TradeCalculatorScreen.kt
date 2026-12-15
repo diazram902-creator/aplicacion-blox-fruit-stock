@@ -63,10 +63,13 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TreasureGold
 import com.example.ui.theme.WarningAmber
 
+import java.util.Locale
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TradeCalculatorScreen(
     allFruits: List<BloxFruit>,
+    fallbackFruits: List<BloxFruit> = emptyList(),
     tradeOffer: TradeOfferState,
     strings: AppStrings,
     onAddPlayerOne: (BloxFruit) -> Unit,
@@ -78,6 +81,9 @@ fun TradeCalculatorScreen(
     onPublishTrade: ((offered: List<String>, wanted: List<String>) -> Unit)? = null
 ) {
     var pickingForPlayer by remember { mutableStateOf<Int?>(null) }
+    val selectableFruits = remember(allFruits, fallbackFruits) {
+        allFruits.ifEmpty { fallbackFruits }
+    }
 
     val p1HasAllTradeValues = tradeOffer.playerOneFruits.isNotEmpty() &&
         tradeOffer.playerOneFruits.all { it.tradeValue != null }
@@ -180,6 +186,7 @@ fun TradeCalculatorScreen(
                         val minBeli = minOf(p1BeliTotal, p2BeliTotal)
                         val pctGap = ((maxBeli - minBeli) * 100.0 / maxBeli.toDouble())
                         val isWithin40 = pctGap <= 40.0
+                        val pctLabel = String.format(Locale.US, "%.1f", pctGap).removeSuffix(".0")
                         val neededBeli = kotlin.math.ceil(maxBeli * 0.60 - minBeli).toLong().coerceAtLeast(0L)
                         val ruleColor = if (isWithin40) StockEmerald else com.example.ui.theme.OutOfStockCrimson
                         Surface(
@@ -190,15 +197,15 @@ fun TradeCalculatorScreen(
                             Text(
                                 text = if (isWithin40) {
                                     if (strings.isSpanish) {
-                                        "Regla del 40%: Aceptable en el juego (${pctGap.toInt()}% dif. Beli)"
+                                        "Regla del 40%: Aceptable en el juego ($pctLabel% dif. Beli)"
                                     } else {
-                                        "40% Rule: Valid in-game (${pctGap.toInt()}% Beli diff)"
+                                        "40% Rule: Valid in-game ($pctLabel% Beli diff)"
                                     }
                                 } else {
                                     if (strings.isSpanish) {
-                                        "Regla del 40%: Bloqueado (${pctGap.toInt()}% dif.) • Faltan ${formatBeli(neededBeli)} en el lado menor"
+                                        "Regla del 40%: Bloqueado ($pctLabel% dif.) • Faltan ${formatBeli(neededBeli)} en el lado menor"
                                     } else {
-                                        "40% Rule: Blocked (${pctGap.toInt()}% diff) • Add ${formatBeli(neededBeli)} to smaller side"
+                                        "40% Rule: Blocked ($pctLabel% diff) • Add ${formatBeli(neededBeli)} to smaller side"
                                     }
                                 },
                                 style = MaterialTheme.typography.labelMedium,
@@ -270,9 +277,9 @@ fun TradeCalculatorScreen(
 
     if (pickingForPlayer != null) {
         var search by remember { mutableStateOf("") }
-        val filtered = remember(allFruits, search) {
+        val filtered = remember(selectableFruits, search) {
             val q = search.trim().lowercase()
-            allFruits.filter { q.isBlank() || it.name.lowercase().contains(q) }
+            selectableFruits.filter { q.isBlank() || it.name.lowercase().contains(q) }
         }
         ModalBottomSheet(
             onDismissRequest = { pickingForPlayer = null },

@@ -109,4 +109,36 @@ class BloxFruitsApiTest {
         val fallbackUrl = client.buildWikiSpecialFilePathUrl("T-Rex")
         assertEquals("https://blox-fruits.fandom.com/wiki/Special:FilePath/T-Rex_Fruit.png", fallbackUrl)
     }
+
+    @Test
+    fun parseNumericAny_handlesDecimalsSuffixesAndCurrencies() {
+        val client = com.example.data.remote.BloxFruitsApiClient()
+        assertEquals(1200000L, client.parseNumericAny("1,200,000.00"))
+        assertEquals(5000L, client.parseNumericAny("$5,000.50"))
+        assertEquals(8000000L, client.parseNumericAny("8M"))
+        assertEquals(650000L, client.parseNumericAny("650k"))
+        assertEquals(2500L, client.parseNumericAny("R$ 2,500"))
+    }
+
+    @Test
+    fun cleanFandomCdnUrl_normalizesProtocolRelativeAndHttpUrls() {
+        val client = com.example.data.remote.BloxFruitsApiClient()
+        assertEquals(
+            "https://static.wikia.nocookie.net/blox-fruits/images/a/ab/Kitsune_Fruit.png/revision/latest?cb=123",
+            client.cleanFandomCdnUrl("//static.wikia.nocookie.net/blox-fruits/images/a/ab/Kitsune_Fruit.png/revision/latest?cb=123")
+        )
+        assertEquals(
+            "https://static.wikia.nocookie.net/blox-fruits/images/a/ab/Light_Fruit.png",
+            client.cleanFandomCdnUrl("http://static.wikia.nocookie.net/blox-fruits/images/a/ab/Light_Fruit.png")
+        )
+    }
+
+    @Test
+    fun canonicalFruitNames_containsCoreCatalogFruits() {
+        val names = com.example.data.remote.BloxFruitsApiClient.canonicalFruitNames()
+        assertTrue(names.size >= 35)
+        assertTrue("Kitsune" in names)
+        assertTrue("Buddha" in names)
+        assertTrue("Light" in names)
+    }
 }

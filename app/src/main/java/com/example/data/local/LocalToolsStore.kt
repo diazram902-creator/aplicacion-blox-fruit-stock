@@ -2,6 +2,19 @@ package com.example.data.local
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
+
+enum class VibrationPatternOption(val id: String) {
+    SHORT("short"),
+    STANDARD("standard"),
+    INTENSE("intense");
+
+    companion object {
+        fun fromId(raw: String?): VibrationPatternOption {
+            return entries.firstOrNull { it.id == raw } ?: STANDARD
+        }
+    }
+}
 
 data class LocalToolsConfig(
     val autoRefreshSeconds: Long = 60L,
@@ -11,7 +24,11 @@ data class LocalToolsConfig(
     val pirateRaidCooldownEndMs: Long = 0L,
     val customTimerLabel: String = "Mirage / Full Moon",
     val customTimerEndMs: Long = 0L,
-    val completedChecklistIds: Set<String> = emptySet()
+    val completedChecklistIds: Set<String> = emptySet(),
+    val vibrationEnabled: Boolean = true,
+    val vibrationPattern: VibrationPatternOption = VibrationPatternOption.STANDARD,
+    val timerAlertsEnabled: Boolean = true,
+    val robloxUsername: String = ""
 )
 
 class LocalToolsStore(context: Context) {
@@ -28,20 +45,24 @@ class LocalToolsStore(context: Context) {
             customTimerLabel = prefs.getString(KEY_CUSTOM_LABEL, "Mirage / Full Moon").orEmpty()
                 .ifBlank { "Mirage / Full Moon" },
             customTimerEndMs = prefs.getLong(KEY_CUSTOM_END_MS, 0L),
-            completedChecklistIds = prefs.getStringSet(KEY_CHECKLIST, emptySet()).orEmpty().toSet()
+            completedChecklistIds = prefs.getStringSet(KEY_CHECKLIST, emptySet()).orEmpty().toSet(),
+            vibrationEnabled = prefs.getBoolean(KEY_VIBRATION_ENABLED, true),
+            vibrationPattern = VibrationPatternOption.fromId(prefs.getString(KEY_VIBRATION_PATTERN, null)),
+            timerAlertsEnabled = prefs.getBoolean(KEY_TIMER_ALERTS_ENABLED, true),
+            robloxUsername = prefs.getString(KEY_ROBLOX_USERNAME, "").orEmpty().take(32)
         )
     }
 
     fun saveAutoRefreshSeconds(seconds: Long) {
-        prefs.edit().putLong(KEY_AUTO_REFRESH_SEC, seconds.coerceIn(15L, 600L)).apply()
+        prefs.edit { putLong(KEY_AUTO_REFRESH_SEC, seconds.coerceIn(15L, 600L)) }
     }
 
     fun saveGachaLevel(level: Int) {
-        prefs.edit().putInt(KEY_GACHA_LEVEL, level.coerceIn(50, 2600)).apply()
+        prefs.edit { putInt(KEY_GACHA_LEVEL, level.coerceIn(50, 2600)) }
     }
 
     fun saveTimerEnd(timerKey: String, endEpochMs: Long, customLabel: String? = null) {
-        prefs.edit().apply {
+        prefs.edit {
             when (timerKey) {
                 TIMER_GACHA -> putLong(KEY_GACHA_END_MS, endEpochMs)
                 TIMER_FACTORY -> putLong(KEY_FACTORY_END_MS, endEpochMs)
@@ -53,11 +74,26 @@ class LocalToolsStore(context: Context) {
                     }
                 }
             }
-        }.apply()
+        }
     }
 
     fun saveChecklistIds(ids: Set<String>) {
-        prefs.edit().putStringSet(KEY_CHECKLIST, ids).apply()
+        prefs.edit { putStringSet(KEY_CHECKLIST, ids) }
+    }
+
+    fun saveVibrationSettings(enabled: Boolean, pattern: VibrationPatternOption) {
+        prefs.edit {
+            putBoolean(KEY_VIBRATION_ENABLED, enabled)
+            putString(KEY_VIBRATION_PATTERN, pattern.id)
+        }
+    }
+
+    fun saveTimerAlertsEnabled(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_TIMER_ALERTS_ENABLED, enabled) }
+    }
+
+    fun saveRobloxUsername(username: String) {
+        prefs.edit { putString(KEY_ROBLOX_USERNAME, username.trim().take(32)) }
     }
 
     companion object {
@@ -74,5 +110,9 @@ class LocalToolsStore(context: Context) {
         private const val KEY_CUSTOM_LABEL = "custom_timer_label"
         private const val KEY_CUSTOM_END_MS = "custom_timer_end_ms"
         private const val KEY_CHECKLIST = "completed_checklist_ids"
+        private const val KEY_VIBRATION_ENABLED = "vibration_enabled"
+        private const val KEY_VIBRATION_PATTERN = "vibration_pattern"
+        private const val KEY_TIMER_ALERTS_ENABLED = "timer_alerts_enabled"
+        private const val KEY_ROBLOX_USERNAME = "roblox_username"
     }
 }

@@ -11,6 +11,7 @@ import com.example.data.remote.BloxFruitsApiClient
 import com.example.data.remote.ParsedFruitInfo
 import com.example.data.remote.RawStockData
 import com.example.data.remote.normalizeFruitKey
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -120,6 +121,7 @@ class BloxStockRepository(
                 newSnapshot
             }
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             val now = System.currentTimeMillis()
             val preserved = _snapshot.value
             val fallbackStatus = if (preserved.allFruits.isNotEmpty() && preserved.lastSuccessEpochMs != null) {
@@ -291,6 +293,23 @@ class BloxStockRepository(
 
     suspend fun testEndpoint(url: String): ApiEndpointTestResult {
         return apiClient.testEndpoint(url)
+    }
+
+    fun canonicalFallbackFruits(): List<BloxFruit> {
+        return BloxFruitsApiClient.canonicalFruitNames().map { name ->
+            val key = normalizeFruitKey(name)
+            BloxFruit(
+                id = key,
+                name = name,
+                rarity = FruitRarity.COMMON,
+                beliPrice = 0L,
+                robuxPrice = 0L,
+                imageUrl = cachedWikiImages[key] ?: apiClient.buildWikiSpecialFilePathUrl(name),
+                fruitType = "Natural",
+                inNormalStock = false,
+                inMirageStock = false
+            )
+        }
     }
 
     private fun formatNow(): String {

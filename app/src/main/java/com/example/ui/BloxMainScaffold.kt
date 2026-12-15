@@ -214,15 +214,41 @@ fun BloxMainScaffold(
     }
 
     fun launchEmailAlert(fruits: List<BloxFruit>) {
-        val intent = viewModel.buildAlertEmailIntent(fruits) ?: return
+        val intent = viewModel.buildAlertEmailIntent(fruits)
+        if (intent == null) {
+            viewModel.postUiMessage(
+                if (strings.isSpanish) {
+                    "Configura primero un correo destino en Ajustes."
+                } else {
+                    "Please configure a target email in Settings first."
+                }
+            )
+            return
+        }
         runCatching {
             context.startActivity(Intent.createChooser(intent, strings.sendEmailNow))
+        }.onFailure {
+            viewModel.postUiMessage(
+                if (strings.isSpanish) {
+                    "No se encontró una app de correo disponible en el dispositivo."
+                } else {
+                    "No email app available on this device."
+                }
+            )
         }
     }
 
     fun shareIntent(intent: Intent, chooserTitle: String) {
         runCatching {
             context.startActivity(Intent.createChooser(intent, chooserTitle))
+        }.onFailure {
+            viewModel.postUiMessage(
+                if (strings.isSpanish) {
+                    "No se encontró una app compatible para compartir."
+                } else {
+                    "No compatible app found to share."
+                }
+            )
         }
     }
 
@@ -397,8 +423,10 @@ fun BloxMainScaffold(
                             )
                         }
                         composable(BloxRoutes.CALCULATOR) {
+                            val fallbackFruits = remember { viewModel.canonicalFallbackFruits() }
                             TradeCalculatorScreen(
                                 allFruits = snapshot.allFruits,
+                                fallbackFruits = fallbackFruits,
                                 tradeOffer = tradeOffer,
                                 strings = strings,
                                 onAddPlayerOne = { viewModel.addFruitToPlayerOne(it) },
@@ -418,8 +446,11 @@ fun BloxMainScaffold(
                             )
                         }
                         composable(BloxRoutes.COMMUNITY_TRADES) {
+                            val fallbackFruits = remember { viewModel.canonicalFallbackFruits() }
                             CommunityTradesScreen(
                                 allFruits = snapshot.allFruits,
+                                fallbackFruits = fallbackFruits,
+                                robloxUsername = toolsConfig.robloxUsername,
                                 currentUserId = currentUserId,
                                 postsState = openTradePostsState,
                                 chatsState = userChatsState,
@@ -447,7 +478,12 @@ fun BloxMainScaffold(
                                     viewModel.startToolTimer(key, mins, lbl)
                                 },
                                 onClearTimer = { viewModel.clearToolTimer(it) },
-                                onToggleChecklist = { viewModel.toggleChecklistItem(it) }
+                                onToggleChecklist = { viewModel.toggleChecklistItem(it) },
+                                onCopyCode = { code ->
+                                    viewModel.postUiMessage(
+                                        if (strings.isSpanish) "Código copiado: $code" else "Copied code: $code"
+                                    )
+                                }
                             )
                         }
                         composable(BloxRoutes.FAVORITES) {
@@ -476,10 +512,21 @@ fun BloxMainScaffold(
                                 userName = userName,
                                 strings = strings,
                                 autoRefreshSeconds = toolsConfig.autoRefreshSeconds,
+                                vibrationEnabled = toolsConfig.vibrationEnabled,
+                                vibrationPattern = toolsConfig.vibrationPattern,
+                                timerAlertsEnabled = toolsConfig.timerAlertsEnabled,
+                                robloxUsername = toolsConfig.robloxUsername,
                                 apiTestResult = apiTestResult,
                                 isTestingApi = isTestingApi,
                                 onTestApiUrl = { viewModel.testApiConnection(it) },
                                 onUpdateAutoRefresh = { viewModel.updateAutoRefreshSeconds(it) },
+                                onUpdateVibration = { enabled, pattern ->
+                                    viewModel.updateVibrationSettings(enabled, pattern)
+                                },
+                                onTestVibration = { viewModel.testVibration() },
+                                onUpdateTimerAlerts = { viewModel.updateTimerAlertsEnabled(it) },
+                                onUpdateRobloxUsername = { viewModel.updateRobloxUsername(it) },
+                                onPermissionNotice = { viewModel.postUiMessage(it) },
                                 onAlertPresetRarity = { viewModel.enableAlertsForRarity(it) },
                                 onClearAllAlerts = { viewModel.clearAllAlerts() },
                                 onSavePreferences = { viewModel.savePreferences(it) },

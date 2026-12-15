@@ -4,6 +4,7 @@ import android.util.Log
 import com.example.data.model.BloxFruit
 import com.example.data.model.FruitRarity
 import com.example.data.model.TradingExternalEntry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -77,6 +78,7 @@ class BloxFruitsApiClient(
             "Ice", "Eagle", "Falcon", "Flame", "Spike", "Smoke",
             "Bomb", "Spring", "Blade", "Chop", "Spin", "Rocket"
         )
+        fun canonicalFruitNames(): List<String> = CANONICAL_FRUIT_NAMES
     }
 
     suspend fun fetchAllFruits(customUrl: String = ""): List<BloxFruit> = withContext(Dispatchers.IO) {
@@ -90,11 +92,29 @@ class BloxFruitsApiClient(
         customUrl: String = "",
         knownFruitNames: List<String> = emptyList()
     ): RawStockData = withContext(Dispatchers.IO) {
-        val targetUrl = customUrl.trim().ifBlank { FRUITYBLOX_STOCK_URL }
-        validateHttpUrl(targetUrl)
+        val trimmedCustom = customUrl.trim()
+        if (trimmedCustom.isNotBlank()) {
+            validateHttpUrl(trimmedCustom)
+            return@withContext fetchAndParseStockUrl(trimmedCustom, knownFruitNames)
+        }
+
+        // Primary: FruityBlox; Fallback: Render Blox Fruits API if FruityBlox requires JS/Cloudflare
+        try {
+            fetchAndParseStockUrl(FRUITYBLOX_STOCK_URL, knownFruitNames)
+        } catch (primaryError: Exception) {
+            if (primaryError is CancellationException) throw primaryError
+            Log.w(TAG, "FruityBlox direct fetch failed (${primaryError.message}); falling back to Render API")
+            fetchAndParseStockUrl(STOCK_URL, knownFruitNames)
+        }
+    }
+
+    private suspend fun fetchAndParseStockUrl(
+        targetUrl: String,
+        knownFruitNames: List<String>
+    ): RawStockData {
         val rawBody = fetchWithRetry(targetUrl)
         val trimmed = rawBody.trimStart()
-        if (trimmed.startsWith("{") || trimmed.startsWith("[") || trimmed.startsWith("\"")) {
+        return if (trimmed.startsWith("{") || trimmed.startsWith("[") || trimmed.startsWith("\"")) {
             parseStockJson(rawBody)
         } else {
             parseStockFromHtmlOrText(rawBody, knownFruitNames)
@@ -177,8 +197,12 @@ class BloxFruitsApiClient(
     }
 
     internal fun cleanFandomCdnUrl(url: String): String {
-        // Keep revision/latest query or path intact, just ensure https
-        return url.replaceFirst("http://", "https://")
+        val trimmed = url.trim()
+        return when {
+            trimmed.startsWith("//") -> "https:$trimmed"
+            trimmed.startsWith("http://") -> trimmed.replaceFirst("http://", "https://")
+            else -> trimmed
+        }
     }
 
     internal fun extractWikiFruitMatchAndScore(
@@ -271,6 +295,8 @@ class BloxFruitsApiClient(
                     summary = "HTTP ${response.code} OK • $preview"
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             ApiEndpointTestResult(
                 url = targetUrl,
@@ -287,6 +313,8 @@ class BloxFruitsApiClient(
         }
     }
 
+    private class NonRetryableHttpException(message: String) : IOException(message)
+
     private suspend fun fetchWithRetry(url: String, maxAttempts: Int = 3): String {
         var lastError: Exception? = null
         for (attempt in 1..maxAttempts) {
@@ -300,11 +328,11 @@ class BloxFruitsApiClient(
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         val code = response.code
-                        val ex = IOException("HTTP $code: ${response.message}")
-                        if (code == 403 || code == 404 || code == 401) {
-                            throw ex
+                        val msg = "HTTP $code: ${response.message}"
+                        if (code in setOf(400, 401, 403, 404)) {
+                            throw NonRetryableHttpException(msg)
                         }
-                        throw ex
+                        throw IOException(msg)
                     }
                     val body = response.body?.string().orEmpty()
                     if (body.isBlank()) {
@@ -312,14 +340,15 @@ class BloxFruitsApiClient(
                     }
                     return body
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: NonRetryableHttpException) {
+                lastError = e
+                Log.w(TAG, "Non-retryable error for $url: ${e.message}")
+                break
             } catch (e: Exception) {
                 lastError = e
                 Log.w(TAG, "Attempt $attempt/$maxAttempts failed for $url: ${e.message}")
-                val isNonRetryableHttp = e.message?.startsWith("HTTP 403") == true ||
-                    e.message?.startsWith("HTTP 404") == true
-                if (isNonRetryableHttp) {
-                    break
-                }
                 if (attempt < maxAttempts) {
                     delay(1500L * attempt)
                 }
@@ -920,6 +949,7 @@ class BloxFruitsApiClient(
                 val rarityStr = firstNonBlankString(element, listOf("rarity", "tier", "grade", "category"))
                 val typeStr = firstNonBlankString(element, listOf("type", "fruitType", "fruit_type", "element", "class"))
                 val imageUrl = firstNonBlankString(element, listOf("image", "imageUrl", "image_url", "img", "icon", "thumbnail", "picture", "sprite"))
+                    ?.let { cleanFandomCdnUrl(it) }
                 val beli = parseNumberValue(element, listOf("beli", "beliPrice", "beli_price", "priceBeli", "price_beli", "price", "money", "cost"))
                 val robux = parseNumberValue(element, listOf("robux", "robuxPrice", "robux_price", "priceRobux", "price_robux", "permanent", "perm", "permPrice"))
                 val tradeValue = parseNumberValue(element, listOf("tradeValue", "trade_value", "tradingValue", "value"))
@@ -964,7 +994,7 @@ class BloxFruitsApiClient(
         return null
     }
 
-    private fun parseNumericAny(value: Any?): Long? {
+    internal fun parseNumericAny(value: Any?): Long? {
         return when (value) {
             is Number -> value.toLong()
             is String -> {
@@ -981,6 +1011,10 @@ class BloxFruitsApiClient(
                     }
                     cleaned.endsWith("k") -> {
                         cleaned.removeSuffix("k").toDoubleOrNull()?.let { (it * 1_000).toLong() }
+                    }
+                    cleaned.contains(".") -> {
+                        val numericStr = cleaned.filter { it.isDigit() || it == '.' }
+                        numericStr.toDoubleOrNull()?.toLong()
                     }
                     else -> {
                         val digitsOnly = cleaned.filter { it.isDigit() }

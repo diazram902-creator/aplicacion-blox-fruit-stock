@@ -9,6 +9,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.core.graphics.toColorInt
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -89,13 +90,15 @@ fun FruityBloxWebScreen(
     var isLoading by remember { mutableStateOf(true) }
     var canGoBack by remember { mutableStateOf(false) }
 
+    var isDestroyed by remember { mutableStateOf(false) }
+
     val webView = remember(context) {
         WebView(context).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(android.graphics.Color.parseColor("#060913"))
+            setBackgroundColor("#060913".toColorInt())
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -109,10 +112,11 @@ fun FruityBloxWebScreen(
     }
 
     fun extractRenderedStock(isManual: Boolean) {
+        if (isDestroyed) return
         webView.evaluateJavascript(
             "(function(){ return document.body ? document.body.innerText : ''; })();"
         ) { result ->
-            if (!result.isNullOrBlank() && result != "null") {
+            if (!isDestroyed && !result.isNullOrBlank() && result != "null") {
                 onSyncPageText(result, isManual)
             }
         }
@@ -150,6 +154,7 @@ fun FruityBloxWebScreen(
         webView.loadUrl(targetUrl)
 
         onDispose {
+            isDestroyed = true
             webView.stopLoading()
             webView.destroy()
         }

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.Card
@@ -73,6 +74,7 @@ import com.example.ui.theme.AbyssalCardElevated
 import com.example.ui.theme.MysticViolet
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.OceanCyan
+import com.example.ui.theme.StockEmerald
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TreasureGold
 
@@ -307,9 +309,87 @@ fun HomeScreen(
                         Text(
                             text = "$favsInStock",
                             style = MaterialTheme.typography.titleSmall,
-                            color = if (favsInStock > 0) com.example.ui.theme.StockEmerald else OceanCyan,
+                            color = if (favsInStock > 0) StockEmerald else OceanCyan,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+                }
+            }
+        }
+
+        // Best Fruit in Stock Highlight Card
+        val bestInStock = (snapshot.normalFruits + snapshot.mirageFruits)
+            .distinctBy { it.id }
+            .maxWithOrNull(compareBy<BloxFruit> { it.rarity.order }.thenBy { it.beliPrice })
+        if (bestInStock != null) {
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectFruit(bestInStock) }
+                        .testTag("best_in_stock_card"),
+                    colors = CardDefaults.cardColors(containerColor = AbyssalCardElevated),
+                    border = BorderStroke(1.dp, TreasureGold.copy(alpha = 0.55f)),
+                    shape = MaterialTheme.shapes.large
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        FruitImageAvatar(
+                            imageUrl = bestInStock.imageUrl,
+                            fruitName = bestInStock.name,
+                            rarity = bestInStock.rarity,
+                            size = 52.dp
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = null,
+                                    tint = TreasureGold,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = if (strings.isSpanish) "DESTACADA EN STOCK" else "TOP PICK IN STOCK",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TreasureGold,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = bestInStock.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = buildString {
+                                    append(formatBeli(bestInStock.beliPrice))
+                                    if (bestInStock.inNormalStock && bestInStock.inMirageStock) {
+                                        append(if (strings.isSpanish) " • Normal + Mirage" else " • Normal + Mirage")
+                                    } else if (bestInStock.inNormalStock) {
+                                        append(" • Blox Dealer")
+                                    } else {
+                                        append(" • Mirage Dealer")
+                                    }
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = OceanCyan
+                            )
+                        }
+                        RarityChip(rarity = bestInStock.rarity, isSpanish = strings.isSpanish)
                     }
                 }
             }

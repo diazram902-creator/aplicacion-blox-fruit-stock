@@ -10,6 +10,7 @@ import com.example.data.firebase.CommunityTradeRepository
 import com.example.data.firebase.UserPreferencesRepository
 import com.example.data.local.LocalToolsConfig
 import com.example.data.local.LocalToolsStore
+import com.example.data.local.VibrationPatternOption
 import com.example.data.model.BloxFruit
 import com.example.data.model.CustomTradeValue
 import com.example.data.model.FruitRarity
@@ -26,6 +27,7 @@ import com.example.data.remote.normalizeFruitKey
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -42,6 +44,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -91,7 +96,6 @@ class BloxViewModel(
 
     companion object {
         private const val TAG = "BloxViewModel"
-        private const val AUTO_REFRESH_MS = 60_000L
         private const val STOP_TIMEOUT_MS = 5000L
     }
 
@@ -105,6 +109,7 @@ class BloxViewModel(
                 } else {
                     prefs
                 }
+                latestPrefsSnapshot = resolved
                 UiState.Success(resolved)
             }
             .catch { error ->
@@ -118,20 +123,26 @@ class BloxViewModel(
             }
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                started = SharingStarted.Eagerly,
                 initialValue = UiState.Loading
             )
+
+    @Volatile
+    private var latestPrefsSnapshot: UserPreferences = UserPreferences(
+        userId = currentUserId,
+        alertEmail = userEmail
+    )
 
     val preferences: StateFlow<UserPreferences> = preferencesState
         .map { state ->
             when (state) {
                 is UiState.Success -> state.data
-                else -> UserPreferences(userId = currentUserId, alertEmail = userEmail)
+                else -> latestPrefsSnapshot
             }
         }
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            started = SharingStarted.Eagerly,
             initialValue = UserPreferences(userId = currentUserId, alertEmail = userEmail)
         )
 
@@ -228,7 +239,7 @@ class BloxViewModel(
             }
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                started = SharingStarted.Eagerly,
                 initialValue = UiState.Loading
             )
 
@@ -260,8 +271,14 @@ class BloxViewModel(
                 initialValue = UiState.Success(emptyList())
             )
 
+    private val refreshMutex = Mutex()
+    private val prefsMutex = Mutex()
+    private val autoRefreshWakeSignal = Channel<Unit>(Channel.CONFLATED)
+
     private var lastRecordedSignature: String? = null
     private var lastAlertSignature: String? = null
+    private var hasSeededChatSignatures = false
+    private val lastChatMessageSignatures = HashMap<String, String>()
 
     val filteredFruits: StateFlow<List<BloxFruit>> =
         combine(stockSnapshot, _filterState) { snapshot, filter ->
@@ -275,7 +292,7 @@ class BloxViewModel(
                     filter.selectedRarity == null || fruit.rarity == filter.selectedRarity
                 }
                 .filter { fruit ->
-                    filter.selectedType == null || fruit.fruitType.equals(filter.selectedType, ignoreCase = true)
+                    matchesFruitType(fruit.fruitType, filter.selectedType)
                 }
                 .filter { fruit ->
                     filter.maxPriceBeli == null || fruit.beliPrice <= filter.maxPriceBeli
@@ -305,22 +322,19 @@ class BloxViewModel(
         startCountdownTicker()
         startAutoRefreshLoop()
         observeCustomValuesForOverlay()
-        observeInitialCustomApiUrls()
+        observeIncomingPrivateMessages()
     }
 
-    private fun observeInitialCustomApiUrls() {
-        viewModelScope.launch {
-            val loadedPrefs = preferencesState
-                .filterIsInstance<UiState.Success<UserPreferences>>()
-                .first()
-                .data
-            if (
-                loadedPrefs.stockApiUrl.isNotBlank() ||
-                loadedPrefs.allFruitsApiUrl.isNotBlank() ||
-                loadedPrefs.tradingValuesUrl.isNotBlank()
-            ) {
-                refreshNow(overridePrefs = loadedPrefs)
-            }
+    fun canonicalFallbackFruits(): List<BloxFruit> = stockRepository.canonicalFallbackFruits()
+
+    private fun matchesFruitType(fruitType: String, selectedType: String?): Boolean {
+        if (selectedType.isNullOrBlank()) return true
+        val actual = fruitType.trim().lowercase()
+        return when (selectedType.trim().lowercase()) {
+            "natural" -> actual.contains("natural") || actual.contains("paramecia")
+            "elemental" -> actual.contains("elemental") || actual.contains("logia")
+            "beast" -> actual.contains("beast") || actual.contains("zoan")
+            else -> actual.equals(selectedType.trim(), ignoreCase = true)
         }
     }
 
@@ -332,8 +346,52 @@ class BloxViewModel(
         }
     }
 
+    private fun observeIncomingPrivateMessages() {
+        viewModelScope.launch {
+            userChatsState.collect { state ->
+                if (state !is UiState.Success) return@collect
+                val chats = state.data
+                if (!hasSeededChatSignatures) {
+                    chats.forEach { c ->
+                        lastChatMessageSignatures[c.id] = "${c.lastSenderUid}:${c.lastMessage}"
+                    }
+                    hasSeededChatSignatures = true
+                    return@collect
+                }
+                val prefs = preferences.value
+                val tools = _toolsConfig.value
+                val isEs = prefs.language != "en"
+                val activeChatId = _activeChat.value?.id
+
+                for (chat in chats) {
+                    val sig = "${chat.lastSenderUid}:${chat.lastMessage}"
+                    val prev = lastChatMessageSignatures[chat.id]
+                    lastChatMessageSignatures[chat.id] = sig
+                    if (
+                        prev != sig &&
+                        chat.lastMessage.isNotBlank() &&
+                        chat.lastSenderUid.isNotBlank() &&
+                        chat.lastSenderUid != currentUserId &&
+                        chat.id != activeChatId
+                    ) {
+                        val senderName = chat.participantNames[chat.lastSenderUid].orEmpty().ifBlank { "Trader" }
+                        alertManager.triggerPrivateChatNotification(
+                            senderName = senderName,
+                            messagePreview = chat.lastMessage,
+                            notificationsEnabled = prefs.notificationsEnabled,
+                            vibrationEnabled = tools.vibrationEnabled,
+                            vibrationPattern = tools.vibrationPattern,
+                            isSpanish = isEs
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     private fun startCountdownTicker() {
         viewModelScope.launch {
+            var prevTimers: CountdownTimers? = null
             while (isActive) {
                 val nowMs = System.currentTimeMillis()
                 val prefs = preferences.value
@@ -352,7 +410,7 @@ class BloxViewModel(
 
                 fun remSec(endMs: Long): Long = if (endMs > nowMs) (endMs - nowMs) / 1000L else 0L
 
-                _timers.value = CountdownTimers(
+                val nextTimers = CountdownTimers(
                     normalRemainingSec = normalRem,
                     mirageRemainingSec = mirageRem,
                     eventRemainingSec = eventRem,
@@ -361,6 +419,54 @@ class BloxViewModel(
                     pirateRaidRemainingSec = remSec(tools.pirateRaidCooldownEndMs),
                     customToolRemainingSec = remSec(tools.customTimerEndMs)
                 )
+
+                val prev = prevTimers
+                if (prev != null && tools.timerAlertsEnabled) {
+                    val isEs = prefs.language != "en"
+                    if (prev.gachaRemainingSec > 0L && nextTimers.gachaRemainingSec == 0L) {
+                        clearToolTimer(LocalToolsStore.TIMER_GACHA)
+                        alertManager.triggerToolTimerNotification(
+                            timerLabel = if (isEs) "Gacha Zioles" else "Zioles Gacha",
+                            notificationsEnabled = prefs.notificationsEnabled,
+                            vibrationEnabled = tools.vibrationEnabled,
+                            vibrationPattern = tools.vibrationPattern,
+                            isSpanish = isEs
+                        )
+                    }
+                    if (prev.factoryRemainingSec > 0L && nextTimers.factoryRemainingSec == 0L) {
+                        clearToolTimer(LocalToolsStore.TIMER_FACTORY)
+                        alertManager.triggerToolTimerNotification(
+                            timerLabel = "Factory Raid",
+                            notificationsEnabled = prefs.notificationsEnabled,
+                            vibrationEnabled = tools.vibrationEnabled,
+                            vibrationPattern = tools.vibrationPattern,
+                            isSpanish = isEs
+                        )
+                    }
+                    if (prev.pirateRaidRemainingSec > 0L && nextTimers.pirateRaidRemainingSec == 0L) {
+                        clearToolTimer(LocalToolsStore.TIMER_PIRATE)
+                        alertManager.triggerToolTimerNotification(
+                            timerLabel = "Pirate Raid",
+                            notificationsEnabled = prefs.notificationsEnabled,
+                            vibrationEnabled = tools.vibrationEnabled,
+                            vibrationPattern = tools.vibrationPattern,
+                            isSpanish = isEs
+                        )
+                    }
+                    if (prev.customToolRemainingSec > 0L && nextTimers.customToolRemainingSec == 0L) {
+                        clearToolTimer(LocalToolsStore.TIMER_CUSTOM)
+                        alertManager.triggerToolTimerNotification(
+                            timerLabel = tools.customTimerLabel,
+                            notificationsEnabled = prefs.notificationsEnabled,
+                            vibrationEnabled = tools.vibrationEnabled,
+                            vibrationPattern = tools.vibrationPattern,
+                            isSpanish = isEs
+                        )
+                    }
+                }
+
+                prevTimers = nextTimers
+                _timers.value = nextTimers
                 delay(1000L)
             }
         }
@@ -368,16 +474,28 @@ class BloxViewModel(
 
     private fun startAutoRefreshLoop() {
         viewModelScope.launch {
+            // Brief wait for Firestore preferences so initial refresh uses custom API URLs if set
+            withTimeoutOrNull(1800L) {
+                preferencesState.filterIsInstance<UiState.Success<UserPreferences>>().first()
+            }
             while (isActive) {
-                refreshNow()
+                executeRefresh(overridePrefs = null)
                 val intervalMs = (_toolsConfig.value.autoRefreshSeconds.coerceIn(15L, 600L)) * 1000L
-                delay(intervalMs)
+                withTimeoutOrNull(intervalMs) {
+                    autoRefreshWakeSignal.receive()
+                }
             }
         }
     }
 
     fun refreshNow(overridePrefs: UserPreferences? = null) {
         viewModelScope.launch {
+            executeRefresh(overridePrefs)
+        }
+    }
+
+    private suspend fun executeRefresh(overridePrefs: UserPreferences? = null) {
+        refreshMutex.withLock {
             val prefs = overridePrefs ?: preferences.value
             val overrides = customValues.value
             val snap = stockRepository.refreshStockAndCatalog(
@@ -447,7 +565,14 @@ class BloxViewModel(
     }
 
     private suspend fun handleNewLiveSnapshot(snap: StockSnapshot, prefs: UserPreferences) {
+        val tools = _toolsConfig.value
         val signature = (snap.normalStockNames.sorted() + "|" + snap.mirageStockNames.sorted()).joinToString(",")
+        if (lastRecordedSignature == null) {
+            val latestEntry = (stockHistoryState.value as? UiState.Success)?.data?.firstOrNull()
+            if (latestEntry != null) {
+                lastRecordedSignature = (latestEntry.normalFruits.sorted() + "|" + latestEntry.mirageFruits.sorted()).joinToString(",")
+            }
+        }
         val isChangedStock = signature != lastRecordedSignature
 
         if (isChangedStock && (snap.normalStockNames.isNotEmpty() || snap.mirageStockNames.isNotEmpty())) {
@@ -457,6 +582,8 @@ class BloxViewModel(
                 alertManager.triggerStockUpdateNotification(
                     normalCount = snap.normalFruits.size,
                     mirageCount = snap.mirageFruits.size,
+                    vibrationEnabled = tools.vibrationEnabled,
+                    vibrationPattern = tools.vibrationPattern,
                     isSpanish = prefs.language != "en"
                 )
             }
@@ -476,6 +603,8 @@ class BloxViewModel(
                     matchedFruits = matched,
                     notificationsEnabled = prefs.notificationsEnabled,
                     alarmSoundEnabled = prefs.alarmSoundEnabled,
+                    vibrationEnabled = tools.vibrationEnabled,
+                    vibrationPattern = tools.vibrationPattern,
                     isSpanish = prefs.language != "en"
                 )
             }
@@ -489,18 +618,71 @@ class BloxViewModel(
 
     fun testAlarm() {
         val prefs = preferences.value
+        val tools = _toolsConfig.value
         val sampleFruits = stockSnapshot.value.normalFruits.take(1).ifEmpty {
             stockSnapshot.value.allFruits.take(1)
+        }.ifEmpty {
+            listOf(
+                BloxFruit(
+                    id = "kitsune",
+                    name = "Kitsune",
+                    rarity = FruitRarity.MYTHICAL,
+                    beliPrice = 8_000_000L,
+                    robuxPrice = 4_000L,
+                    imageUrl = null,
+                    fruitType = "Beast",
+                    inNormalStock = true,
+                    inMirageStock = false
+                )
+            )
         }
-        if (sampleFruits.isNotEmpty()) {
-            _activeAlarmFruits.value = sampleFruits
-        }
+        _activeAlarmFruits.value = sampleFruits
         alertManager.triggerFruitMatchAlert(
             matchedFruits = sampleFruits,
             notificationsEnabled = prefs.notificationsEnabled,
             alarmSoundEnabled = true,
+            vibrationEnabled = tools.vibrationEnabled,
+            vibrationPattern = tools.vibrationPattern,
             isSpanish = prefs.language != "en"
         )
+    }
+
+    fun testVibration() {
+        val tools = _toolsConfig.value
+        alertManager.testVibration(tools.vibrationPattern)
+        val isEs = preferences.value.language != "en"
+        _uiMessage.value = if (isEs) {
+            "Vibración de prueba (${tools.vibrationPattern.name.lowercase()})"
+        } else {
+            "Test vibration (${tools.vibrationPattern.name.lowercase()})"
+        }
+    }
+
+    fun updateVibrationSettings(enabled: Boolean, pattern: VibrationPatternOption) {
+        toolsStore.saveVibrationSettings(enabled, pattern)
+        _toolsConfig.update {
+            it.copy(vibrationEnabled = enabled, vibrationPattern = pattern)
+        }
+        if (enabled) {
+            alertManager.testVibration(pattern)
+        }
+    }
+
+    fun updateTimerAlertsEnabled(enabled: Boolean) {
+        toolsStore.saveTimerAlertsEnabled(enabled)
+        _toolsConfig.update { it.copy(timerAlertsEnabled = enabled) }
+    }
+
+    fun updateRobloxUsername(username: String) {
+        val clean = username.trim().take(32)
+        toolsStore.saveRobloxUsername(clean)
+        _toolsConfig.update { it.copy(robloxUsername = clean) }
+        val isEs = preferences.value.language != "en"
+        _uiMessage.value = if (isEs) "Usuario de Roblox guardado" else "Roblox username saved"
+    }
+
+    fun postUiMessage(message: String) {
+        _uiMessage.value = message
     }
 
     fun buildAlertEmailIntent(fruits: List<BloxFruit>): Intent? {
@@ -555,55 +737,63 @@ class BloxViewModel(
 
     fun toggleFavorite(fruitName: String) {
         viewModelScope.launch {
-            val prefs = preferences.value
-            val current = prefs.favoriteFruits
-            val updated = if (current.any { it.equals(fruitName, ignoreCase = true) }) {
-                current.filterNot { it.equals(fruitName, ignoreCase = true) }
-            } else {
-                current + fruitName
-            }
-            val result = prefsRepository.savePreferences(
-                currentUserId,
-                prefs.copy(favoriteFruits = updated)
-            )
-            if (result.isFailure) {
-                _uiMessage.value = result.exceptionOrNull()?.localizedMessage ?: "Error saving favorite"
+            prefsMutex.withLock {
+                val prefs = latestPrefsSnapshot
+                val current = prefs.favoriteFruits
+                val updated = if (current.any { it.equals(fruitName, ignoreCase = true) }) {
+                    current.filterNot { it.equals(fruitName, ignoreCase = true) }
+                } else {
+                    current + fruitName
+                }
+                val nextPrefs = prefs.copy(favoriteFruits = updated)
+                latestPrefsSnapshot = nextPrefs
+                val result = prefsRepository.savePreferences(currentUserId, nextPrefs)
+                if (result.isFailure) {
+                    _uiMessage.value = result.exceptionOrNull()?.localizedMessage ?: "Error saving favorite"
+                }
             }
         }
     }
 
     fun toggleAlertFruit(fruitName: String) {
         viewModelScope.launch {
-            val prefs = preferences.value
-            val current = prefs.alertFruits
-            val updated = if (current.any { it.equals(fruitName, ignoreCase = true) }) {
-                current.filterNot { it.equals(fruitName, ignoreCase = true) }
-            } else {
-                current + fruitName
-            }
-            val result = prefsRepository.savePreferences(
-                currentUserId,
-                prefs.copy(alertFruits = updated)
-            )
-            if (result.isFailure) {
-                _uiMessage.value = result.exceptionOrNull()?.localizedMessage ?: "Error saving alert"
+            prefsMutex.withLock {
+                val prefs = latestPrefsSnapshot
+                val current = prefs.alertFruits
+                val updated = if (current.any { it.equals(fruitName, ignoreCase = true) }) {
+                    current.filterNot { it.equals(fruitName, ignoreCase = true) }
+                } else {
+                    current + fruitName
+                }
+                val nextPrefs = prefs.copy(alertFruits = updated)
+                latestPrefsSnapshot = nextPrefs
+                val result = prefsRepository.savePreferences(currentUserId, nextPrefs)
+                if (result.isFailure) {
+                    _uiMessage.value = result.exceptionOrNull()?.localizedMessage ?: "Error saving alert"
+                }
             }
         }
     }
 
-    fun savePreferences(updated: UserPreferences) {
+    fun savePreferences(updated: UserPreferences, showToast: Boolean = true) {
         viewModelScope.launch {
-            val previous = preferences.value
-            val result = prefsRepository.savePreferences(currentUserId, updated)
-            val isEs = updated.language != "en"
-            _uiMessage.value = if (result.isSuccess) {
-                if (isEs) "Configuración guardada" else "Settings saved"
-            } else {
-                result.exceptionOrNull()?.localizedMessage ?: "Error"
+            var apiUrlsChanged = false
+            prefsMutex.withLock {
+                val previous = latestPrefsSnapshot
+                latestPrefsSnapshot = updated
+                val result = prefsRepository.savePreferences(currentUserId, updated)
+                val isEs = updated.language != "en"
+                if (showToast || result.isFailure) {
+                    _uiMessage.value = if (result.isSuccess) {
+                        if (isEs) "Configuración guardada" else "Settings saved"
+                    } else {
+                        result.exceptionOrNull()?.localizedMessage ?: "Error"
+                    }
+                }
+                apiUrlsChanged = updated.stockApiUrl != previous.stockApiUrl ||
+                    updated.allFruitsApiUrl != previous.allFruitsApiUrl ||
+                    updated.tradingValuesUrl != previous.tradingValuesUrl
             }
-            val apiUrlsChanged = updated.stockApiUrl != previous.stockApiUrl ||
-                updated.allFruitsApiUrl != previous.allFruitsApiUrl ||
-                updated.tradingValuesUrl != previous.tradingValuesUrl
             if (apiUrlsChanged) {
                 refreshNow(overridePrefs = updated)
             }
@@ -690,10 +880,11 @@ class BloxViewModel(
     }
 
     private fun resolvedTraderName(): String {
-        return userDisplayName.trim()
-            .ifBlank { userEmail.substringBefore("@").trim() }
-            .take(50)
-            .ifBlank { "Pirate" }
+        val roblox = _toolsConfig.value.robloxUsername.trim()
+        return roblox.ifBlank {
+            userDisplayName.trim()
+                .ifBlank { userEmail.substringBefore("@").trim() }
+        }.take(50).ifBlank { "Pirate" }
     }
 
     fun publishTradePost(
@@ -819,56 +1010,75 @@ class BloxViewModel(
 
     fun enableAlertsForRarity(rarity: FruitRarity) {
         viewModelScope.launch {
-            val prefs = preferences.value
-            val isEs = prefs.language != "en"
-            val namesToAdd = stockSnapshot.value.allFruits
-                .filter { it.rarity == rarity }
-                .map { it.name }
-            if (namesToAdd.isEmpty()) return@launch
-
-            val existingLower = prefs.alertFruits.map { it.lowercase() }.toSet()
-            val merged = prefs.alertFruits + namesToAdd.filter { it.lowercase() !in existingLower }
-            val result = prefsRepository.savePreferences(currentUserId, prefs.copy(alertFruits = merged))
-            _uiMessage.value = if (result.isSuccess) {
-                if (isEs) {
-                    "Alertas activadas para frutas ${rarity.label(true)} (${namesToAdd.size})"
-                } else {
-                    "Enabled alerts for ${rarity.label(false)} fruits (${namesToAdd.size})"
+            prefsMutex.withLock {
+                val prefs = latestPrefsSnapshot
+                val isEs = prefs.language != "en"
+                val namesToAdd = stockSnapshot.value.allFruits
+                    .filter { it.rarity == rarity }
+                    .map { it.name }
+                if (namesToAdd.isEmpty()) {
+                    _uiMessage.value = if (isEs) {
+                        "Espera a que cargue el catálogo de frutas"
+                    } else {
+                        "Wait for fruit catalog to load first"
+                    }
+                    return@withLock
                 }
-            } else {
-                result.exceptionOrNull()?.localizedMessage ?: "Error"
+
+                val existingLower = prefs.alertFruits.map { it.lowercase() }.toSet()
+                val merged = prefs.alertFruits + namesToAdd.filter { it.lowercase() !in existingLower }
+                val nextPrefs = prefs.copy(alertFruits = merged)
+                latestPrefsSnapshot = nextPrefs
+                val result = prefsRepository.savePreferences(currentUserId, nextPrefs)
+                _uiMessage.value = if (result.isSuccess) {
+                    if (isEs) {
+                        "Alertas activadas para frutas ${rarity.label(true)} (${namesToAdd.size})"
+                    } else {
+                        "Enabled alerts for ${rarity.label(false)} fruits (${namesToAdd.size})"
+                    }
+                } else {
+                    result.exceptionOrNull()?.localizedMessage ?: "Error"
+                }
             }
         }
     }
 
     fun enableAlertsForAllFavorites() {
         viewModelScope.launch {
-            val prefs = preferences.value
-            val isEs = prefs.language != "en"
-            if (prefs.favoriteFruits.isEmpty()) {
-                _uiMessage.value = if (isEs) "No tienes favoritos todavía" else "No favorites saved yet"
-                return@launch
-            }
-            val existingLower = prefs.alertFruits.map { it.lowercase() }.toSet()
-            val merged = prefs.alertFruits + prefs.favoriteFruits.filter { it.lowercase() !in existingLower }
-            val result = prefsRepository.savePreferences(currentUserId, prefs.copy(alertFruits = merged))
-            _uiMessage.value = if (result.isSuccess) {
-                if (isEs) "Alertas activadas para todos tus favoritos" else "Alerts enabled for all favorites"
-            } else {
-                result.exceptionOrNull()?.localizedMessage ?: "Error"
+            prefsMutex.withLock {
+                val prefs = latestPrefsSnapshot
+                val isEs = prefs.language != "en"
+                if (prefs.favoriteFruits.isEmpty()) {
+                    _uiMessage.value = if (isEs) "No tienes favoritos todavía" else "No favorites saved yet"
+                    return@withLock
+                }
+                val existingLower = prefs.alertFruits.map { it.lowercase() }.toSet()
+                val merged = prefs.alertFruits + prefs.favoriteFruits.filter { it.lowercase() !in existingLower }
+                val nextPrefs = prefs.copy(alertFruits = merged)
+                latestPrefsSnapshot = nextPrefs
+                val result = prefsRepository.savePreferences(currentUserId, nextPrefs)
+                _uiMessage.value = if (result.isSuccess) {
+                    if (isEs) "Alertas activadas para todos tus favoritos" else "Alerts enabled for all favorites"
+                } else {
+                    result.exceptionOrNull()?.localizedMessage ?: "Error"
+                }
             }
         }
     }
 
     fun clearAllAlerts() {
         viewModelScope.launch {
-            val prefs = preferences.value
-            val isEs = prefs.language != "en"
-            val result = prefsRepository.savePreferences(currentUserId, prefs.copy(alertFruits = emptyList()))
-            _uiMessage.value = if (result.isSuccess) {
-                if (isEs) "Todas las alertas eliminadas" else "All fruit alerts cleared"
-            } else {
-                result.exceptionOrNull()?.localizedMessage ?: "Error"
+            prefsMutex.withLock {
+                val prefs = latestPrefsSnapshot
+                val isEs = prefs.language != "en"
+                val nextPrefs = prefs.copy(alertFruits = emptyList())
+                latestPrefsSnapshot = nextPrefs
+                val result = prefsRepository.savePreferences(currentUserId, nextPrefs)
+                _uiMessage.value = if (result.isSuccess) {
+                    if (isEs) "Todas las alertas eliminadas" else "All fruit alerts cleared"
+                } else {
+                    result.exceptionOrNull()?.localizedMessage ?: "Error"
+                }
             }
         }
     }
@@ -877,6 +1087,7 @@ class BloxViewModel(
         val safe = seconds.coerceIn(15L, 600L)
         toolsStore.saveAutoRefreshSeconds(safe)
         _toolsConfig.update { it.copy(autoRefreshSeconds = safe) }
+        autoRefreshWakeSignal.trySend(Unit)
         val isEs = preferences.value.language != "en"
         _uiMessage.value = if (isEs) "Auto-actualización ajustada a ${safe}s" else "Auto-refresh set to ${safe}s"
     }

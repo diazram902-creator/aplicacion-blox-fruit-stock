@@ -107,6 +107,8 @@ import java.util.Locale
 @Composable
 fun CommunityTradesScreen(
     allFruits: List<BloxFruit>,
+    fallbackFruits: List<BloxFruit> = emptyList(),
+    robloxUsername: String = "",
     currentUserId: String,
     postsState: UiState<List<TradePost>>,
     chatsState: UiState<List<TradeChat>>,
@@ -126,6 +128,7 @@ fun CommunityTradesScreen(
         PrivateChatRoomView(
             chat = activeChat,
             currentUserId = currentUserId,
+            robloxUsername = robloxUsername,
             messagesState = activeMessagesState,
             strings = strings,
             onBack = onCloseActiveChat,
@@ -139,8 +142,11 @@ fun CommunityTradesScreen(
     var showMineOnly by remember { mutableStateOf(false) }
     var showPublishSheet by remember { mutableStateOf(false) }
 
-    val fruitLookup = remember(allFruits) {
-        allFruits.associateBy { normalizeFruitKey(it.name) }
+    val effectiveFruits = remember(allFruits, fallbackFruits) {
+        allFruits.ifEmpty { fallbackFruits }
+    }
+    val fruitLookup = remember(effectiveFruits) {
+        effectiveFruits.associateBy { normalizeFruitKey(it.name) }
     }
 
     val chatsCount = (chatsState as? UiState.Success)?.data?.size ?: 0
@@ -219,7 +225,7 @@ fun CommunityTradesScreen(
 
     if (showPublishSheet) {
         PublishTradeBottomSheet(
-            allFruits = allFruits,
+            allFruits = effectiveFruits,
             fruitLookup = fruitLookup,
             strings = strings,
             onDismiss = { showPublishSheet = false },
@@ -468,17 +474,60 @@ private fun TradePostCard(
                     }
                 }
 
-                Surface(
-                    color = StockEmerald.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, StockEmerald.copy(alpha = 0.5f))
+                val fairnessBadge = remember(post.offeredFruits, post.wantedFruits, fruitLookup, strings.isSpanish) {
+                    val offeredList = post.offeredFruits.mapNotNull { fruitLookup[normalizeFruitKey(it)] }
+                    val wantedList = post.wantedFruits.mapNotNull { fruitLookup[normalizeFruitKey(it)] }
+                    val offeredTradeSum = offeredList.sumOf { it.tradeValue ?: 0L }
+                    val wantedTradeSum = wantedList.sumOf { it.tradeValue ?: 0L }
+                    val (offScore, wantScore) = if (offeredTradeSum > 0L && wantedTradeSum > 0L) {
+                        offeredTradeSum to wantedTradeSum
+                    } else {
+                        offeredList.sumOf { it.beliPrice } to wantedList.sumOf { it.beliPrice }
+                    }
+                    if (offScore <= 0L || wantScore <= 0L) {
+                        null
+                    } else {
+                        val ratio = offScore.toDouble() / wantScore.toDouble()
+                        when {
+                            ratio >= 1.12 -> Triple("WIN", StockEmerald, StockEmerald.copy(alpha = 0.16f))
+                            ratio <= 0.88 -> Triple(if (strings.isSpanish) "BAJO" else "LOW", TreasureGold, TreasureGold.copy(alpha = 0.16f))
+                            else -> Triple(if (strings.isSpanish) "JUSTO" else "FAIR", OceanCyan, OceanCyan.copy(alpha = 0.16f))
+                        }
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = if (strings.isSpanish) "ABIERTO" else "OPEN",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = StockEmerald,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
+                    if (fairnessBadge != null) {
+                        val (label, fg, bg) = fairnessBadge
+                        Surface(
+                            color = bg,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, fg.copy(alpha = 0.5f))
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = fg,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        color = StockEmerald.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, StockEmerald.copy(alpha = 0.5f))
+                    ) {
+                        Text(
+                            text = if (strings.isSpanish) "ABIERTO" else "OPEN",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = StockEmerald,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
                 }
             }
 
@@ -765,6 +814,7 @@ private fun PrivateChatsListTab(
 private fun PrivateChatRoomView(
     chat: TradeChat,
     currentUserId: String,
+    robloxUsername: String,
     messagesState: UiState<List<TradeMessage>>,
     strings: AppStrings,
     onBack: () -> Unit,
@@ -775,8 +825,8 @@ private fun PrivateChatRoomView(
     var draftMessage by remember(chat.id) { mutableStateOf("") }
     val listState = rememberLazyListState()
 
-    val quickReplies = remember(strings.isSpanish) {
-        if (strings.isSpanish) {
+    val quickReplies = remember(strings.isSpanish, robloxUsername) {
+        val base = if (strings.isSpanish) {
             listOf(
                 "¡Hola! ¿Sigue disponible el trade?",
                 "¿En qué Sea nos vemos?",
@@ -790,6 +840,13 @@ private fun PrivateChatRoomView(
                 "Deal! I'll send my Roblox username",
                 "Can you add anything else?"
             )
+        }
+        val cleanHandle = robloxUsername.trim().removePrefix("@")
+        if (cleanHandle.isNotBlank()) {
+            val shareLine = if (strings.isSpanish) "Mi Roblox: @$cleanHandle" else "My Roblox: @$cleanHandle"
+            listOf(shareLine) + base
+        } else {
+            base
         }
     }
 

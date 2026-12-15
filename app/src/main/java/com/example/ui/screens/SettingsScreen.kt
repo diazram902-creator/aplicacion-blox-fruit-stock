@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,8 +16,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
@@ -25,10 +28,12 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -52,11 +57,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.core.content.ContextCompat
+import com.example.data.local.VibrationPatternOption
 import com.example.data.model.FruitRarity
 import com.example.data.model.UserPreferences
 import com.example.data.remote.ApiEndpointTestResult
@@ -82,10 +88,19 @@ fun SettingsScreen(
     userName: String,
     strings: AppStrings,
     autoRefreshSeconds: Long = 60L,
+    vibrationEnabled: Boolean = true,
+    vibrationPattern: VibrationPatternOption = VibrationPatternOption.STANDARD,
+    timerAlertsEnabled: Boolean = true,
+    robloxUsername: String = "",
     apiTestResult: ApiEndpointTestResult? = null,
     isTestingApi: Boolean = false,
     onTestApiUrl: (String) -> Unit = {},
     onUpdateAutoRefresh: (Long) -> Unit = {},
+    onUpdateVibration: (Boolean, VibrationPatternOption) -> Unit = { _, _ -> },
+    onTestVibration: () -> Unit = {},
+    onUpdateTimerAlerts: (Boolean) -> Unit = {},
+    onUpdateRobloxUsername: (String) -> Unit = {},
+    onPermissionNotice: (String) -> Unit = {},
     onAlertPresetRarity: (FruitRarity) -> Unit = {},
     onClearAllAlerts: () -> Unit = {},
     onSavePreferences: (UserPreferences) -> Unit,
@@ -93,6 +108,7 @@ fun SettingsScreen(
     onSendTestEmail: () -> Unit,
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
     var language by remember(prefs.language) { mutableStateOf(prefs.language) }
     var notificationsEnabled by remember(prefs.notificationsEnabled) { mutableStateOf(prefs.notificationsEnabled) }
     var alarmSoundEnabled by remember(prefs.alarmSoundEnabled) { mutableStateOf(prefs.alarmSoundEnabled) }
@@ -105,34 +121,47 @@ fun SettingsScreen(
     var tradingValuesUrl by remember(prefs.tradingValuesUrl) { mutableStateOf(prefs.tradingValuesUrl) }
     var stockApiUrl by remember(prefs.stockApiUrl) { mutableStateOf(prefs.stockApiUrl) }
     var allFruitsApiUrl by remember(prefs.allFruitsApiUrl) { mutableStateOf(prefs.allFruitsApiUrl) }
+    var robloxDraft by remember(robloxUsername) { mutableStateOf(robloxUsername) }
+
+    val buildUpdatedPrefs: (Long) -> UserPreferences = { targetEventMs ->
+        prefs.copy(
+            language = language,
+            notificationsEnabled = notificationsEnabled,
+            alarmSoundEnabled = alarmSoundEnabled,
+            notifyAllUpdates = notifyAllUpdates,
+            alertEmail = alertEmail.trim(),
+            normalIntervalHours = (normalInterval.toLongOrNull() ?: 4L).coerceIn(1L, 24L),
+            mirageIntervalHours = (mirageInterval.toLongOrNull() ?: 2L).coerceIn(1L, 24L),
+            eventLabel = eventLabel.trim(),
+            eventTargetEpochMs = targetEventMs,
+            tradingValuesUrl = tradingValuesUrl.trim(),
+            stockApiUrl = stockApiUrl.trim(),
+            allFruitsApiUrl = allFruitsApiUrl.trim()
+        )
+    }
 
     val saveAllSettings = {
         val newEventTarget = eventMinutesStr.toLongOrNull()?.let { mins ->
             if (mins > 0L) System.currentTimeMillis() + mins * 60_000L else prefs.eventTargetEpochMs
         } ?: prefs.eventTargetEpochMs
 
-        onSavePreferences(
-            prefs.copy(
-                language = language,
-                notificationsEnabled = notificationsEnabled,
-                alarmSoundEnabled = alarmSoundEnabled,
-                notifyAllUpdates = notifyAllUpdates,
-                alertEmail = alertEmail.trim(),
-                normalIntervalHours = (normalInterval.toLongOrNull() ?: 4L).coerceIn(1L, 24L),
-                mirageIntervalHours = (mirageInterval.toLongOrNull() ?: 2L).coerceIn(1L, 24L),
-                eventLabel = eventLabel.trim(),
-                eventTargetEpochMs = newEventTarget,
-                tradingValuesUrl = tradingValuesUrl.trim(),
-                stockApiUrl = stockApiUrl.trim(),
-                allFruitsApiUrl = allFruitsApiUrl.trim()
-            )
-        )
+        onSavePreferences(buildUpdatedPrefs(newEventTarget))
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         notificationsEnabled = granted
+        onSavePreferences(buildUpdatedPrefs(prefs.eventTargetEpochMs).copy(notificationsEnabled = granted))
+        if (!granted) {
+            onPermissionNotice(
+                if (strings.isSpanish) {
+                    "Permiso de notificaciones denegado. Actívalo en Ajustes del sistema para recibir avisos."
+                } else {
+                    "Notification permission denied. Enable it in system Settings to receive alerts."
+                }
+            )
+        }
     }
 
     LazyColumn(
@@ -166,7 +195,10 @@ fun SettingsScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         FilterChip(
                             selected = language == "es",
-                            onClick = { language = "es" },
+                            onClick = {
+                                language = "es"
+                                onSavePreferences(buildUpdatedPrefs(prefs.eventTargetEpochMs).copy(language = "es"))
+                            },
                             label = { Text("Español") },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = TreasureGold,
@@ -176,7 +208,10 @@ fun SettingsScreen(
                         )
                         FilterChip(
                             selected = language == "en",
-                            onClick = { language = "en" },
+                            onClick = {
+                                language = "en"
+                                onSavePreferences(buildUpdatedPrefs(prefs.eventTargetEpochMs).copy(language = "en"))
+                            },
                             label = { Text("English") },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = TreasureGold,
@@ -189,7 +224,7 @@ fun SettingsScreen(
             }
         }
 
-        // Notifications, Alarm & Email Alert Card
+        // Notifications, Vibration, Alarm & Email Alert Card
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = AbyssalCard),
@@ -205,7 +240,7 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = MysticViolet)
                         Text(
-                            text = if (strings.isSpanish) "Alarmas, Notificaciones y Correo" else "Alarms, Notifications & Email",
+                            text = if (strings.isSpanish) "Alarmas, Vibración y Notificaciones" else "Alarms, Vibration & Notifications",
                             style = MaterialTheme.typography.titleMedium,
                             color = Color.White
                         )
@@ -216,23 +251,85 @@ fun SettingsScreen(
                         checked = notificationsEnabled,
                         onCheckedChange = { enabled ->
                             if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                val alreadyGranted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (alreadyGranted) {
+                                    notificationsEnabled = true
+                                    onSavePreferences(buildUpdatedPrefs(prefs.eventTargetEpochMs).copy(notificationsEnabled = true))
+                                } else {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
                             } else {
                                 notificationsEnabled = enabled
+                                onSavePreferences(buildUpdatedPrefs(prefs.eventTargetEpochMs).copy(notificationsEnabled = enabled))
                             }
                         }
                     )
 
                     SettingSwitchRow(
+                        label = if (strings.isSpanish) "Vibración en notificaciones y alertas" else "Vibrate on notifications & alerts",
+                        checked = vibrationEnabled,
+                        onCheckedChange = { enabled ->
+                            onUpdateVibration(enabled, vibrationPattern)
+                        }
+                    )
+
+                    if (vibrationEnabled) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = if (strings.isSpanish) "Intensidad / patrón de vibración:" else "Vibration pattern:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = OceanCyan
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                VibrationPatternOption.entries.forEach { option ->
+                                    val label = when (option) {
+                                        VibrationPatternOption.SHORT -> if (strings.isSpanish) "Suave" else "Soft"
+                                        VibrationPatternOption.STANDARD -> if (strings.isSpanish) "Estándar" else "Standard"
+                                        VibrationPatternOption.INTENSE -> if (strings.isSpanish) "Intensa" else "Intense"
+                                    }
+                                    FilterChip(
+                                        selected = vibrationPattern == option,
+                                        onClick = { onUpdateVibration(true, option) },
+                                        label = { Text(label) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = OceanCyan,
+                                            selectedLabelColor = ObsidianBg
+                                        ),
+                                        modifier = Modifier.testTag("vibration_pattern_${option.id}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    SettingSwitchRow(
                         label = if (strings.isSpanish) "Sonar alarma cuando aparezca fruta elegida" else "Play alarm when selected fruit is in stock",
                         checked = alarmSoundEnabled,
-                        onCheckedChange = { alarmSoundEnabled = it }
+                        onCheckedChange = { enabled ->
+                            alarmSoundEnabled = enabled
+                            onSavePreferences(buildUpdatedPrefs(prefs.eventTargetEpochMs).copy(alarmSoundEnabled = enabled))
+                        }
                     )
 
                     SettingSwitchRow(
                         label = if (strings.isSpanish) "Notificar en cada actualización de stock" else "Notify on every stock refresh",
                         checked = notifyAllUpdates,
-                        onCheckedChange = { notifyAllUpdates = it }
+                        onCheckedChange = { enabled ->
+                            notifyAllUpdates = enabled
+                            onSavePreferences(buildUpdatedPrefs(prefs.eventTargetEpochMs).copy(notifyAllUpdates = enabled))
+                        }
+                    )
+
+                    SettingSwitchRow(
+                        label = if (strings.isSpanish) "Avisar y vibrar cuando termine un Raid / Gacha" else "Notify & vibrate when Raid / Gacha timer ends",
+                        checked = timerAlertsEnabled,
+                        onCheckedChange = onUpdateTimerAlerts
                     )
 
                     OutlinedTextField(
@@ -251,9 +348,9 @@ fun SettingsScreen(
 
                     Text(
                         text = if (strings.isSpanish) {
-                            "Al detectar tu fruta, suena la alarma y puedes enviar el aviso por correo al instante con tu app de correo."
+                            "Al detectar tu fruta o llegar un mensaje, el teléfono vibra, suena la alarma y puedes enviar el aviso por correo."
                         } else {
-                            "When your selected fruit stocks, the alarm sounds and you can dispatch the email alert via your mail app."
+                            "When your selected fruit stocks or a trade message arrives, your device vibrates, plays an alert, and supports email dispatch."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
@@ -276,17 +373,44 @@ fun SettingsScreen(
                             )
                         }
                         OutlinedButton(
-                            onClick = onSendTestEmail,
-                            border = BorderStroke(1.dp, OceanCyan),
+                            onClick = onTestVibration,
+                            border = BorderStroke(1.dp, MysticViolet),
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("test_email_button")
+                                .testTag("test_vibration_button")
                         ) {
+                            Icon(
+                                imageVector = Icons.Default.Vibration,
+                                contentDescription = null,
+                                tint = MysticViolet,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (strings.isSpanish) "Enviar correo" else "Send Email",
-                                color = OceanCyan
+                                text = if (strings.isSpanish) "Vibrar" else "Vibrate",
+                                color = MysticViolet
                             )
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = onSendTestEmail,
+                        border = BorderStroke(1.dp, OceanCyan),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("test_email_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Email,
+                            contentDescription = null,
+                            tint = OceanCyan,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (strings.isSpanish) "Enviar alerta de prueba por correo" else "Send test email alert",
+                            color = OceanCyan
+                        )
                     }
 
                     Text(
@@ -694,6 +818,33 @@ fun SettingsScreen(
                             )
                         }
                     }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = robloxDraft,
+                            onValueChange = { robloxDraft = it.trim().take(32) },
+                            label = {
+                                Text(if (strings.isSpanish) "Usuario de Roblox (para chats)" else "Roblox Username (for chats)")
+                            },
+                            leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = OceanCyan) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("roblox_username_input")
+                        )
+                        OutlinedButton(
+                            onClick = { onUpdateRobloxUsername(robloxDraft) },
+                            border = BorderStroke(1.dp, OceanCyan),
+                            modifier = Modifier.testTag("save_roblox_username_button")
+                        ) {
+                            Text(if (strings.isSpanish) "Guardar" else "Save", color = OceanCyan)
+                        }
+                    }
+
                     OutlinedButton(
                         onClick = onSignOut,
                         border = BorderStroke(1.dp, OutOfStockCrimson),
